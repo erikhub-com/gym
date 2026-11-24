@@ -2,7 +2,7 @@
   'use strict';
   var L = window.TrainLogic;
   var KEY = 'dschungel-gym-v1';
-  var APP_VERSION = 21;     // zur Kontrolle oben rechts sichtbar; mit sw.js CACHE hochzählen
+  var APP_VERSION = 22;     // zur Kontrolle oben rechts sichtbar; mit sw.js CACHE hochzählen
   var state = load();
   var tab = 'heute';
   var selDay = null;       // im Heute-Tab gewählter Tag
@@ -46,6 +46,25 @@
   }
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { toast('Speichern fehlgeschlagen (Speicher voll?)'); }
+    updProg();
+  }
+  // Fortschrittsbalken in der Fußzeile: eingetragene Sätze / alle Sätze des Tages
+  function updProg() {
+    var box = document.getElementById('wprog'); if (!box) return;
+    var d = state.draft, day = d && dayById(d.dayId);
+    if (!day || tab !== 'heute') { box.hidden = true; return; }
+    var total = 0, done = 0;
+    day.exercises.forEach(function (e) {
+      var c = d.ex[e.id];
+      for (var i = 0; i < e.sets; i++) {
+        total++;
+        if (c && c.reps[i] !== undefined && c.reps[i] !== '' && !isNaN(parseFloat(c.reps[i]))) done++;
+      }
+    });
+    var p = total ? Math.round(done / total * 100) : 0;
+    box.hidden = false;
+    document.getElementById('wprog-fill').style.width = p + '%';
+    document.getElementById('wprog-txt').textContent = 'Workout ' + p + ' % · ' + done + '/' + total + ' Sätze';
   }
   function toast(msg, ms) {
     var t = $('#toast'); t.textContent = msg; t.hidden = false;
@@ -86,6 +105,7 @@
     else v.innerHTML = viewPlan();
     if (tab === 'heute') v.querySelectorAll('input').forEach(function (i) { i.setAttribute('enterkeyhint', 'next'); });
     var n = state.logs.length;
+    updProg();
     $('#sub').textContent = n + (n === 1 ? ' Training' : ' Trainings') + ' gespeichert · v' + APP_VERSION;
   }
 

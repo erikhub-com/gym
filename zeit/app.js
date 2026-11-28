@@ -54,21 +54,19 @@ function toast(t) { var e = $('toast'); e.textContent = t; e.hidden = false; cle
 function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 function html(cls, h) { var e = el('div', cls); e.innerHTML = h; return e; }
 
-function entryList(list, kind) {
+function entryList(list) {
   var c = el('div', 'card');
   if (!list.length) { c.appendChild(el('div', 'empty', 'Noch keine Einträge.')); return c; }
   list.forEach(function (k) {
     var e = state.days[k], b = el('button', 'item'), l = el('span', null, nice(k)), info = [];
-    if (kind !== 'tip') {
       if (e.from && e.to) info.push(e.from + '–' + e.to + (e.brk ? ' (' + e.brk + ' min Pause)' : ''));
       if (e.h) info.push(hrs(e.h));
       if (e.tip) info.push('Trinkgeld ' + eur(e.tip));
       if (e.n) info.push(e.n);
-      if (info.length) l.appendChild(el('span', 'muted', info.join(' · ')));
-    }
+    if (info.length) l.appendChild(el('span', 'muted', info.join(' · ')));
     b.appendChild(l);
-    b.appendChild(el('b', kind === 'tip' ? 'tip' : null, eur(kind === 'tip' ? e.tip : L.total(e, state.rate))));
-    b.onclick = function () { day = k; show(kind === 'tip' ? 'tip' : 'tag'); window.scrollTo(0, 0); };
+    b.appendChild(el('b', null, eur(L.total(e, state.rate))));
+    b.onclick = function () { day = k; show('tag'); window.scrollTo(0, 0); };
     c.appendChild(b);
   });
   return c;
@@ -88,17 +86,24 @@ function viewDay(v) {
   var f = html('card', DATEROW +
     '<div class="grid3"><div><label class="f" for="from">Von</label><input type="time" id="from"></div><div><label class="f" for="to">Bis</label><input type="time" id="to"></div><div><label class="f" for="brk">Pause (min)</label><input id="brk" inputmode="numeric" placeholder="0" autocomplete="off"></div></div>' +
     '<label class="f" for="hrs" id="hlabel"></label><input id="hrs" placeholder="0" autocomplete="off">' +
-    '<label class="f" for="rate">Stundenlohn an diesem Tag (€)</label><input id="rate" inputmode="decimal" placeholder="0" autocomplete="off">' +
+    '<label class="f" for="rate">Stundenlohn (€) – gilt auch für die folgenden neuen Tage</label><input id="rate" inputmode="decimal" placeholder="0" autocomplete="off">' +
+    '<label class="f" for="tip">Trinkgeld (€)</label><input id="tip" inputmode="decimal" placeholder="0" autocomplete="off"><div class="quick four"></div>' +
     '<label class="f" for="note">Notiz (optional)</label><input id="note" maxlength="200" autocomplete="off">' +
     '<div class="money"><span class="muted">Verdienst des Tages</span><b id="mtotal"></b><span class="muted" id="mparts"></span></div>' +
-    '<button class="btn" id="save">Speichern</button><button class="btn dng" id="del">Tag löschen (inkl. Trinkgeld)</button>');
+    '<button class="btn" id="save">Speichern</button><button class="btn dng" id="del">Tag löschen</button>');
   v.appendChild(f);
   bindDate();
   $('from').value = e.from; $('to').value = e.to; $('brk').value = e.brk || '';
   $('hrs').value = e.h ? num(e.h) : '';
-  var r = cur ? L.rateOf(e, state.rate) : state.rate;
+  var r = cur ? L.rateOf(e, state.rate) : L.rateFor(state.days, day, state.rate);
   $('rate').value = r ? num(r) : '';
+  $('tip').value = e.tip ? num(e.tip) : '';
   $('note').value = e.n;
+  [1, 2, 5, 10].forEach(function (a) {
+    var b = el('button', 'small', '+' + a + ' €');
+    b.onclick = function () { var c = L.toMoney($('tip').value); if (c !== null) { $('tip').value = num(c + a); update(); } };
+    f.querySelector('.quick').appendChild(b);
+  });
   $('del').hidden = !cur;
 
   function read() {
@@ -107,18 +112,18 @@ function viewDay(v) {
     var timed = !!(from || to), h;
     if (timed) h = brk === null ? null : L.span(from, to, brk);
     else h = $('hrs').value.trim() === '' ? 0 : L.toHours($('hrs').value);
-    return { from: from, to: to, brk: brk, timed: timed, h: h, rate: L.toMoney($('rate').value) };
+    return { from: from, to: to, brk: brk, timed: timed, h: h, rate: L.toMoney($('rate').value), noRate: $('rate').value.trim() === '', tip: L.toMoney($('tip').value) };
   }
   function update() {
     var x = read();
     $('hrs').readOnly = x.timed;
     $('hlabel').textContent = x.timed ? 'Stunden (aus Von/Bis berechnet)' : 'Stunden (oder oben Von/Bis eintragen)';
     if (x.timed) $('hrs').value = x.h ? num(x.h) : '';
-    var t = { h: x.h || 0, tip: e.tip, rate: x.rate === null ? 0 : (x.rate || null) };
+    var t = { h: x.h || 0, tip: x.tip || 0, rate: x.rate === null || x.noRate ? 0 : x.rate };
     $('mtotal').textContent = eur(L.total(t, state.rate));
-    $('mparts').textContent = 'Lohn ' + eur(L.pay(t, state.rate)) + ' + Trinkgeld ' + eur(e.tip);
+    $('mparts').textContent = 'Lohn ' + eur(L.pay(t, state.rate)) + ' + Trinkgeld ' + eur(t.tip);
   }
-  ['from', 'to', 'brk', 'hrs', 'rate'].forEach(function (id) { $(id).oninput = update; $(id).onchange = update; });
+  ['from', 'to', 'brk', 'hrs', 'rate', 'tip'].forEach(function (id) { $(id).oninput = update; $(id).onchange = update; });
   var wasTimed = !!(e.from || e.to);
   ['from', 'to'].forEach(function (id) {
     $(id).addEventListener('input', function () {
@@ -134,10 +139,11 @@ function viewDay(v) {
     var x = read();
     if (x.timed && !x.h) { toast('Bitte Von, Bis und Pause prüfen'); return; }
     if (x.h === null) { toast('Bitte Stunden zwischen 0 und 24 eingeben'); return; }
-    if (!x.h && !e.tip) { toast('Bitte Zeiten oder Stunden eingeben'); return; }
+    if (x.tip === null) { toast('Bitte Trinkgeld prüfen'); return; }
+    if (!x.h && !x.tip) { toast('Bitte Zeiten, Stunden oder Trinkgeld eingeben'); return; }
     if (x.rate === null) { toast('Bitte Stundenlohn prüfen'); return; }
-    var n = { h: x.h, tip: e.tip, rate: x.rate || null, from: x.from, to: x.to, brk: x.timed ? x.brk : 0, n: $('note').value.trim() };
-    putDay(day, n, x.h && !x.rate && !state.rate ? 'Gespeichert. Stundenlohn fehlt noch' : 'Gespeichert');
+    var n = { h: x.h, tip: x.tip, rate: x.noRate ? null : x.rate, from: x.from, to: x.to, brk: x.timed ? x.brk : 0, n: $('note').value.trim() };
+    putDay(day, n, x.h && x.noRate && !state.rate ? 'Gespeichert. Stundenlohn fehlt noch' : 'Gespeichert');
   };
   var armed = false;
   $('del').onclick = function () { if (!armed) { armed = true; this.textContent = 'Wirklich löschen? Nochmal tippen'; return; } putDay(day, null, 'Gelöscht'); };
@@ -159,34 +165,6 @@ function monthHead(c) {
 function centered(text) { var d = el('div', 'muted', text); d.style.textAlign = 'center'; return d; }
 function inMonth(k) { return k.slice(0, 7) === month; }
 
-function viewTip(v) {
-  var e = state.days[day] || blank();
-  var f = html('card', DATEROW + '<label class="f" for="tip">Trinkgeld an diesem Tag (€)</label><input id="tip" inputmode="decimal" placeholder="0" autocomplete="off">' +
-    '<div class="quick four"></div><button class="btn" id="save">Trinkgeld speichern</button>');
-  v.appendChild(f);
-  bindDate();
-  $('tip').value = e.tip ? num(e.tip) : '';
-  [1, 2, 5, 10].forEach(function (a) {
-    var b = el('button', 'small', '+' + a + ' €');
-    b.onclick = function () { var c = L.toMoney($('tip').value); if (c !== null) $('tip').value = num(c + a); };
-    f.querySelector('.quick').appendChild(b);
-  });
-  $('save').onclick = function () {
-    var t = L.toMoney($('tip').value);
-    if (t === null) { toast('Bitte Betrag prüfen'); return; }
-    var n = Object.assign(blank(), state.days[day]);
-    if (!state.days[day]) n.rate = state.rate || null;
-    n.tip = t;
-    putDay(day, n, 'Trinkgeld gespeichert');
-  };
-  var list = keys(function (k) { return inMonth(k) && state.days[k].tip > 0; });
-  var c = el('div', 'card'); monthHead(c);
-  c.appendChild(el('div', 'big', eur(sums(list).tip)));
-  c.appendChild(centered('Trinkgeld im Monat · gesamt ' + eur(sums(keys()).tip)));
-  v.appendChild(c);
-  v.appendChild(entryList(list, 'tip'));
-}
-
 function viewSum(v) {
   var list = keys(inMonth), s = sums(list);
   var c = el('div', 'card'); monthHead(c);
@@ -199,15 +177,6 @@ function viewSum(v) {
     var q = el('div', 'card'); q.append(el('span', 'muted', x[0]), el('b', null, eur(x[1].total)), el('span', 'muted', hrs(x[1].h))); g.appendChild(q);
   });
   v.appendChild(g);
-  var w = html('card', '<label class="f" for="std">Standard-Stundenlohn (€)</label><input id="std" inputmode="decimal" placeholder="0" autocomplete="off"><button class="btn" id="stdsave">Stundenlohn speichern</button>' +
-    '<p class="muted">Gilt für neue Tage. Bereits gespeicherte Tage behalten ihren Lohn. Tage ohne Lohn rechnen mit diesem Wert.</p>');
-  v.appendChild(w);
-  $('std').value = state.rate ? num(state.rate) : '';
-  $('stdsave').onclick = function () {
-    var r = L.toMoney($('std').value);
-    if (r === null) { toast('Bitte Betrag prüfen'); return; }
-    var n = copy(); n.rate = r; commit(n, 'Stundenlohn gespeichert');
-  };
   v.appendChild(el('h3', null, 'Einträge im Monat'));
   v.appendChild(entryList(list));
   var b = html('card', '<button class="btn sec" id="exp" style="margin-top:0">Sicherung herunterladen</button><button class="btn sec" id="imp">Sicherung einspielen</button><input type="file" id="file" accept=".json,application/json" hidden>');
@@ -238,7 +207,7 @@ function render() {
   $('sumtab').textContent = 'Summe · ' + eur(sums(keys(function (k) { return k.slice(0, 7) === cm; })).total);
   $('sub').textContent = new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
   if (broken) v.appendChild(html('card', 'Die gespeicherten Daten sind nicht lesbar. Es wird nichts überschrieben.'));
-  ({ tag: viewDay, tip: viewTip, summe: viewSum })[tab](v);
+  ({ tag: viewDay, summe: viewSum })[tab](v);
 }
 function show(t) { tab = t; document.querySelectorAll('.tabs button').forEach(function (b) { b.classList.toggle('on', b.dataset.tab === t); }); render(); }
 document.querySelectorAll('.tabs button').forEach(function (b) { b.onclick = function () { month = day.slice(0, 7); show(b.dataset.tab); }; });

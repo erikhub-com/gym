@@ -29,6 +29,14 @@
   function rateOf(e, std) { return e.rate != null ? e.rate : std; }
   function pay(e, std) { return round2(e.h * rateOf(e, std)); }
   function total(e, std) { return round2(pay(e, std) + e.tip); }
-  var L = { round2: round2, toHours: toHours, toMoney: toMoney, span: span, rateOf: rateOf, pay: pay, total: total };
+  // Lohn für einen noch nicht gespeicherten Tag: der zuletzt davor gespeicherte gilt weiter
+  function rateFor(days, day, std) {
+    var ks = Object.keys(days).filter(function (k) { return days[k].rate != null; }).sort();
+    var before = ks.filter(function (k) { return k < day; });
+    if (before.length) return days[before[before.length - 1]].rate;
+    if (std) return std;
+    return ks.length ? days[ks[0]].rate : 0;
+  }
+  var L = { rateFor: rateFor, round2: round2, toHours: toHours, toMoney: toMoney, span: span, rateOf: rateOf, pay: pay, total: total };
   if (typeof module !== 'undefined') module.exports = L; else root.L = L;
 })(this);

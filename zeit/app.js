@@ -10,13 +10,17 @@ function eur(n) { return n.toLocaleString('de-DE', { style: 'currency', currency
 function nice(s) { return parse(s).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' }); }
 function monday(s) { var d = parse(s); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return iso(d); }
 
-var state = { rate: 0, days: {} }, broken = false;
+var state = { rate: 0, days: {}, extra: [] }, broken = false, editId = null;
 var tab = 'tag', day = iso(new Date()), month = day.slice(0, 7);
 
 // Prüft gespeicherte oder importierte Daten
 function clean(s) {
   if (!s || typeof s !== 'object' || !s.days || typeof s.days !== 'object') throw new Error('Format');
-  var out = { rate: s.rate >= 0 ? +s.rate : 0, days: {} };
+  var out = { rate: s.rate >= 0 ? +s.rate : 0, days: {}, extra: [] };
+  (s.extra || []).forEach(function (x) {
+    if (!x || !x.id || !/^\d{4}-\d\d-\d\d$/.test(x.date) || !(x.amt > 0)) throw new Error('Format');
+    out.extra.push({ id: String(x.id), date: x.date, amt: +x.amt, n: String(x.n || '') });
+  });
   Object.keys(s.days).forEach(function (k) {
     var e = s.days[k];
     if (!/^\d{4}-\d\d-\d\d$/.test(k) || !e || !(e.h >= 0 && e.h <= 24) || !(e.tip >= 0)) throw new Error('Format');
@@ -48,6 +52,15 @@ function sums(list) {
     if (e.h > 0) a.work++;
     return a;
   }, { h: 0, pay: 0, tip: 0, total: 0, work: 0 });
+}
+
+function extras(f) { return state.extra.filter(function (x) { return !f || f(x.date); }).sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }); }
+// Arbeit (Lohn + Trinkgeld) plus Zusatzverdienst für einen Zeitraum
+function period(f) {
+  var s = sums(keys(f));
+  s.extra = extras(f).reduce(function (a, x) { return a + x.amt; }, 0);
+  s.all = L.round2(s.total + s.extra);
+  return s;
 }
 
 function toast(t) { var e = $('toast'); e.textContent = t; e.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(function () { e.hidden = true; }, 2500); }
@@ -165,20 +178,75 @@ function monthHead(c) {
 function centered(text) { var d = el('div', 'muted', text); d.style.textAlign = 'center'; return d; }
 function inMonth(k) { return k.slice(0, 7) === month; }
 
-function viewSum(v) {
-  var list = keys(inMonth), s = sums(list);
+function extraList(list) {
+  var c = el('div', 'card');
+  if (!list.length) { c.appendChild(el('div', 'empty', 'Noch kein Zusatzverdienst.')); return c; }
+  list.forEach(function (x) {
+    var b = el('button', 'item'), l = el('span', null, nice(x.date));
+    if (x.n) l.appendChild(el('span', 'muted', x.n));
+    b.append(l, el('b', 'tip', eur(x.amt)));
+    b.onclick = function () { editId = x.id; day = x.date; month = day.slice(0, 7); show('zusatz'); window.scrollTo(0, 0); };
+    c.appendChild(b);
+  });
+  return c;
+}
+
+function viewExtra(v) {
+  var cur = state.extra.filter(function (x) { return x.id === editId; })[0];
+  if (!cur) editId = null;
+  var f = html('card', DATEROW +
+    '<label class="f" for="amt">Betrag (€)</label><input id="amt" inputmode="decimal" placeholder="0" autocomplete="off">' +
+    '<label class="f" for="xnote">Wofür? (optional)</label><input id="xnote" maxlength="200" autocomplete="off">' +
+    '<button class="btn" id="save"></button><button class="btn sec" id="cancel">Abbrechen</button><button class="btn dng" id="del">Eintrag löschen</button>');
+  v.appendChild(f);
+  bindDate();
+  $('amt').value = cur ? num(cur.amt) : '';
+  $('xnote').value = cur ? cur.n : '';
+  $('save').textContent = cur ? 'Änderung speichern' : 'Hinzufügen';
+  $('cancel').hidden = $('del').hidden = !cur;
+  // Datumswechsel baut die Ansicht neu auf: Eingaben dabei behalten
+  function keep(fn) { return function () { var a = $('amt').value, n = $('xnote').value; fn.apply(this); $('amt').value = a; $('xnote').value = n; }; }
+  $('date').onchange = keep($('date').onchange); $('prev').onclick = keep($('prev').onclick); $('next').onclick = keep($('next').onclick);
+  $('save').onclick = function () {
+    var a = L.toMoney($('amt').value);
+    if (!a) { toast('Bitte Betrag eingeben'); return; }
+    var s = copy(), item = { id: editId || Date.now().toString(36) + Math.random().toString(36).slice(2, 6), date: day, amt: a, n: $('xnote').value.trim() };
+    s.extra = s.extra.filter(function (x) { return x.id !== item.id; }).concat(item);
+    month = day.slice(0, 7);
+    var was = editId; editId = null;
+    if (!commit(s, was ? 'Geändert' : 'Hinzugefügt')) editId = was;
+  };
+  $('cancel').onclick = function () { editId = null; render(); };
+  var armed = false;
+  $('del').onclick = function () {
+    if (!armed) { armed = true; this.textContent = 'Wirklich löschen? Nochmal tippen'; return; }
+    var s = copy(), was = editId; s.extra = s.extra.filter(function (x) { return x.id !== was; });
+    editId = null;
+    if (!commit(s, 'Gelöscht')) editId = was;
+  };
   var c = el('div', 'card'); monthHead(c);
-  c.appendChild(el('div', 'big', eur(s.total)));
-  c.appendChild(centered('Lohn ' + eur(s.pay) + ' + Trinkgeld ' + eur(s.tip)));
+  c.appendChild(el('div', 'big', eur(period(inMonth).extra)));
+  c.appendChild(centered('Zusatzverdienst im Monat · gesamt ' + eur(period().extra)));
+  v.appendChild(c);
+  v.appendChild(extraList(extras(inMonth)));
+}
+
+function viewSum(v) {
+  var list = keys(inMonth), s = period(inMonth);
+  var c = el('div', 'card'); monthHead(c);
+  c.appendChild(el('div', 'big', eur(s.all)));
+  c.appendChild(centered('Lohn ' + eur(s.pay) + ' + Trinkgeld ' + eur(s.tip) + ' + Zusatz ' + eur(s.extra)));
   c.appendChild(centered(hrs(s.h) + ' · ' + s.work + (s.work === 1 ? ' Arbeitstag' : ' Arbeitstage')));
   v.appendChild(c);
   var g = el('div', 'grid2'), now = monday(iso(new Date()));
-  [['Diese Woche', sums(keys(function (k) { return monday(k) === now; }))], ['Gesamt', sums(keys())]].forEach(function (x) {
-    var q = el('div', 'card'); q.append(el('span', 'muted', x[0]), el('b', null, eur(x[1].total)), el('span', 'muted', hrs(x[1].h))); g.appendChild(q);
+  [['Diese Woche', period(function (k) { return monday(k) === now; })], ['Gesamt', period()]].forEach(function (x) {
+    var q = el('div', 'card'); q.append(el('span', 'muted', x[0]), el('b', null, eur(x[1].all)), el('span', 'muted', hrs(x[1].h))); g.appendChild(q);
   });
   v.appendChild(g);
   v.appendChild(el('h3', null, 'Einträge im Monat'));
   v.appendChild(entryList(list));
+  v.appendChild(el('h3', null, 'Zusatzverdienst im Monat'));
+  v.appendChild(extraList(extras(inMonth)));
   var b = html('card', '<button class="btn sec" id="exp" style="margin-top:0">Sicherung herunterladen</button><button class="btn sec" id="imp">Sicherung einspielen</button><input type="file" id="file" accept=".json,application/json" hidden>');
   v.appendChild(el('h3', null, 'Datensicherung'));
   v.appendChild(b);
@@ -195,8 +263,10 @@ function viewSum(v) {
       var inc = clean(JSON.parse(t)), n = copy();
       // zusammenführen: gleiche Tage kommen aus der Sicherung, andere bleiben erhalten
       Object.assign(n.days, inc.days);
+      var ids = inc.extra.map(function (x) { return x.id; });
+      n.extra = n.extra.filter(function (x) { return ids.indexOf(x.id) < 0; }).concat(inc.extra);
       if (!n.rate) n.rate = inc.rate;
-      commit(n, Object.keys(inc.days).length + ' Tage eingespielt');
+      commit(n, Object.keys(inc.days).length + ' Tage und ' + inc.extra.length + ' Zusatzverdienste eingespielt');
     }).catch(function () { toast('Datei ist keine gültige Sicherung'); });
   };
 }
@@ -204,13 +274,13 @@ function viewSum(v) {
 function render() {
   var v = $('view'); v.textContent = '';
   var cm = iso(new Date()).slice(0, 7);
-  $('sumtab').textContent = 'Summe · ' + eur(sums(keys(function (k) { return k.slice(0, 7) === cm; })).total);
+  $('sumtab').textContent = 'Summe · ' + eur(period(function (k) { return k.slice(0, 7) === cm; }).all);
   $('sub').textContent = new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
   if (broken) v.appendChild(html('card', 'Die gespeicherten Daten sind nicht lesbar. Es wird nichts überschrieben.'));
-  ({ tag: viewDay, summe: viewSum })[tab](v);
+  ({ tag: viewDay, zusatz: viewExtra, summe: viewSum })[tab](v);
 }
 function show(t) { tab = t; document.querySelectorAll('.tabs button').forEach(function (b) { b.classList.toggle('on', b.dataset.tab === t); }); render(); }
-document.querySelectorAll('.tabs button').forEach(function (b) { b.onclick = function () { month = day.slice(0, 7); show(b.dataset.tab); }; });
+document.querySelectorAll('.tabs button').forEach(function (b) { b.onclick = function () { editId = null; month = day.slice(0, 7); show(b.dataset.tab); }; });
 render();
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});

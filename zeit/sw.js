@@ -1,6 +1,6 @@
 // Offline-Cache: mit Internet immer zuerst die neueste Datei holen, ohne Netz (oder bei sehr langsamem Netz) aus dem Cache.
 // Bei Änderungen CACHE-Version erhöhen.
-const CACHE = 'dschungel-zeit-v3';
+const CACHE = 'dschungel-zeit-v4';
 const FILES = ['./', './index.html', './style.css', './logic.js', './app.js', './manifest.webmanifest', './zeit-192.png', './zeit-512.png'];
 const NET_TIMEOUT_MS = 3000;
 
